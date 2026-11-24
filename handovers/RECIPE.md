@@ -3,7 +3,9 @@
 Build a Herdr mod that shows the handover notes agents leave in your repos: a status-bar badge and a
 panel. A handover note is a markdown file, `<repo>/.hermes/plans/*-handover.md`, whose `## You` list is
 the person's part and `## Agent` list the next session's; the format is in
-[docs/handovers.md](../docs/handovers.md).
+[docs/handovers.md](../docs/handovers.md). The command palette's **Handovers** opens the panel, a
+`palette` entry in `mod.json`. Nothing is read while the window is hidden, covered or minimized:
+`window()?.visible === false`.
 
 ![The Handovers panel](preview.png)
 

@@ -1,6 +1,6 @@
 import { View, div, svg } from "gpui-kit";
 import { h_flex, v_flex } from "gpui-base";
-import { appHome, closeOverlay, exec, panes, props, readTextFile, run, setShared, shared, spaces, theme } from "herdr";
+import { appHome, closeOverlay, exec, panes, props, readTextFile, run, setShared, shared, spaces, theme, window } from "herdr";
 import { age, badge, continueTab, folders, parseNotes, resumeArgv, spaceFor, yourTurn } from "./logic.mjs";
 
 // Bumped after a tick or a done, so the other copy (status-bar badge or panel) looks again at once.
@@ -15,10 +15,13 @@ export default class Handovers extends View {
     this.error = "";
     this.rev = shared(REV);
     this.refresh(cx);
-    cx.timer.every(this.panel ? 15000 : 60000, (cx) => this.refresh(cx));
+    // The looks rest while the window is hidden, covered or minimized.
+    const away = () => window()?.visible === false;
+    cx.timer.every(this.panel ? 15000 : 60000, (cx) => { if (!away()) this.refresh(cx); });
     // Look again at once after a change elsewhere, or when the folders change (a space opens, or the app
     // has just started and its spaces weren't loaded yet).
     cx.timer.every(1000, (cx) => {
+      if (away()) return;
       const where = JSON.stringify(folders(spaces(), panes()));
       if (shared(REV) === this.rev && where === this.where) return;
       this.rev = shared(REV);

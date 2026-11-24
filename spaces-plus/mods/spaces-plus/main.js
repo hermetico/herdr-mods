@@ -129,17 +129,20 @@ export default class Spaces extends View {
     this.macs = new Set(); // spaces-plus: machines read with MAC_LOAD_SCRIPT (no /proc)
     this.refreshMachines(cx);
     this.refreshPorts(cx);
-    cx.timer.every(10000, (cx) => this.refreshPorts(cx));
-    cx.timer.every(4000, (cx) => this.refreshLoad(cx));
-    cx.timer.every(15000, cx => this.refreshMachines(cx));
+    // spaces-plus: the polls rest while the window is hidden, covered or minimized.
+    const away = () => window()?.visible === false;
+    cx.timer.every(10000, (cx) => { if (!away()) this.refreshPorts(cx); });
+    cx.timer.every(4000, (cx) => { if (!away()) this.refreshLoad(cx); });
+    cx.timer.every(15000, cx => { if (!away()) this.refreshMachines(cx); });
     // spaces-plus: every 3 s while a machine is down, so its card keeps up.
     cx.timer.every(3000, (cx) => {
+      if (away()) return;
       const down = this.machines.some((m) => m.state !== "connected") || machines().some((m) => m.name && m.layout === "unavailable");
       if (down || Object.keys(this.running).length) this.refreshMachines(cx);
     });
     cx.timer.every(30000, (cx) => cx.notify()); // working-since times
     // Refresh only when the refs or the changed files could have changed (see `due`).
-    cx.timer.every(250, (cx) => this.checkNew(cx));
+    cx.timer.every(250, (cx) => { if (!away()) this.checkNew(cx); });
   }
 
   checkNew(cx) {

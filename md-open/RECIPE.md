@@ -2,7 +2,8 @@
 
 Build a standalone Herdr overlay that lists the markdown, HTML and PDF files named in the focused terminal and
 opens the picked one in `fresh` (a terminal text editor) in a split to the right. Open it with
-`mod.open:md-open` (for example bind `alt-o` in `keys.json`). Arrow keys and Enter, or a click, open
+`mod.open:md-open` (for example bind `alt-o` in `keys.json`), or from the command palette's
+**Open a markdown file**, a `palette` entry in `mod.json`. Arrow keys and Enter, or a click, open
 a file; Escape closes the overlay.
 
 Read the focused terminal (`focused()`: its `shown` terminal, else `terminal`) with

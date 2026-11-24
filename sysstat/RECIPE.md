@@ -2,7 +2,8 @@
 
 A slim status bar with the load of the machine you're looking at: CPU with a one-minute sparkline,
 memory, and on AMD cards GPU load and VRAM, updated every 2 seconds:
-`CPU 23% ▂▃▅▂▁  MEM 25.1/31.3G  GPU 12% 1.9/8.0G`. Click it for `btop`.
+`CPU 23% ▂▃▅▂▁  MEM 25.1/31.3G  GPU 12% 1.9/8.0G`. Click it for `btop`. Nothing is read while the
+window is hidden, covered or minimized: `window()?.visible === false`.
 
 ![CPU, memory and GPU](preview.png)
 

@@ -1,1 +1,19 @@
-{ "place": "none", "title": "Past sessions", "overlay": { "kind": "dialog", "width": 700, "height": 600 } }
+{
+  "place": "none",
+  "title": "Past sessions",
+  "overlay": {
+    "kind": "dialog",
+    "width": 700,
+    "height": 600
+  },
+  "palette": [
+    {
+      "title": "Search past sessions",
+      "command": "mod.open",
+      "args": {
+        "name": "sessions"
+      },
+      "words": "resume hermes pi history"
+    }
+  ]
+}

@@ -1,1 +1,21 @@
-{ "place": "none", "title": "Agents" }
+{
+  "place": "none",
+  "title": "Agents",
+  "palette": [
+    {
+      "title": "Save & close agent sessions",
+      "command": "agents-ids.unload",
+      "words": "unload agents"
+    },
+    {
+      "title": "Reopen saved agent sessions",
+      "command": "agents-ids.load",
+      "words": "reload resume agents"
+    },
+    {
+      "title": "Sort agents",
+      "command": "agents-ids.sort",
+      "words": "order icons status"
+    }
+  ]
+}

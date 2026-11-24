@@ -1,7 +1,8 @@
 # Sessions
 
 Build a standalone Herdr overlay that searches past Hermes, Pi and PiG sessions. Open it with
-`mod.open:sessions` (for example bind `ctrl-shift-s` in `keys.json`). Type to search; use the
+`mod.open:sessions` (for example bind `ctrl-shift-s` in `keys.json`), or from the command palette's
+**Search past sessions**, a `palette` entry in `mod.json`. Type to search; use the
 arrow keys and Enter, or click a row, to resume in a new tab. Escape closes the overlay.
 
 Search the shown space's machine. An overlay opened with props may specify `machines`, an array

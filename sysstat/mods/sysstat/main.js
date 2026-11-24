@@ -3,7 +3,7 @@
 // Click: btop (else htop, else top) in a new tab of the shown space.
 import { View, div, svg } from "gpui-kit";
 import { h_flex, v_flex, HoverCard } from "gpui-base";
-import { exec, readTextFile, run, spaces, theme } from "herdr";
+import { exec, readTextFile, run, spaces, theme, window } from "herdr";
 import { MAC_LOAD_SCRIPT, SAMPLES, cpuPercent, cpuTimes, gib, gpu, macLoad, memory, push, spread } from "./logic.mjs";
 
 const read = (path, on) => readTextFile(path, { on }).catch(() => null);
@@ -21,7 +21,8 @@ export default class Sysstat extends View {
   init(_props, cx) {
     this.machine = undefined;
     this.refresh(cx);
-    cx.timer.every(2000, (cx) => this.refresh(cx));
+    // Nothing to read while the window is hidden, covered or minimized.
+    cx.timer.every(2000, (cx) => { if (window()?.visible !== false) this.refresh(cx); });
   }
 
   refresh(cx) {

@@ -90,6 +90,9 @@ folder if that still exists. It never types into the old terminal, which may hol
 `hermes --resume`. Ctrl-clicking the row copies the session ID; the X beside Resume hides the session
 until it runs again.
 
+The three commands are also in the command palette, `palette` entries in `mod.json`: **Save & close
+agent sessions**, **Reopen saved agent sessions** and **Sort agents**.
+
 **Save & close sessions**, the command `agents-ids.unload` (bind `ctrl-shift-u`; pressing it again closes
 it) or the box icon (`workspace-chrome/archive.svg`, 13px, `dim`) left of the sort icon in the header, tooltip "Save & close sessions (Ctrl+Shift+U)":
 a dialog (680x480, `popover`) of the same mod (`props: { unload: true }`; its overlay id kept in

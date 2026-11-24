@@ -1,1 +1,25 @@
-{"place": "none", "title": "Open markdown", "overlay": {"kind": "dialog", "width": 640, "height": 520}, "link_handlers": [{"kind": "file", "pattern": "(?i)\\.(md|markdown)$"}]}
+{
+  "place": "none",
+  "title": "Open markdown",
+  "overlay": {
+    "kind": "dialog",
+    "width": 640,
+    "height": 520
+  },
+  "link_handlers": [
+    {
+      "kind": "file",
+      "pattern": "(?i)\\.(md|markdown)$"
+    }
+  ],
+  "palette": [
+    {
+      "title": "Open a markdown file",
+      "command": "mod.open",
+      "args": {
+        "name": "md-open"
+      },
+      "words": "md picker fresh"
+    }
+  ]
+}
