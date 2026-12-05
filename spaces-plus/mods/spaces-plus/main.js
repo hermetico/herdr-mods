@@ -3,7 +3,8 @@
 // folded), space counts and state on machine rows, and recent spaces to reopen under an empty machine.
 // Also: the ports a space's programs listen on (click:
 // open in the browser), the pull request of its branch (gh; click: open it), CPU and memory on
-// machine rows. Its own helpers live in extras.mjs. Merge `spaces` updates via the repo's upstream branch.
+// machine rows. Sleep and Wake: a space's programs end and it waits, dimmed under its machine, until
+// clicked; sleep.mjs holds that logic. Its own helpers live in extras.mjs. Merge `spaces` updates via the repo's upstream branch.
 // Workspace spaces: stable colored avatars, worktrees under their checkout,
 // grouped by machine when more than one is known. After a space's name, the repo
 // its first terminal is in now, only where unusual: branch, ahead/behind. Agent state lives in the agents list, not here. Click to
@@ -11,8 +12,10 @@
 
 import { View, div, svg } from "gpui-kit";
 import { v_flex, h_flex, HoverCard, ScrollHandle } from "gpui-base";
-import { agents, spaces, machines, panes, run, openOverlay, exec, hc, theme, shared, setShared, watchFolder, window, layout, readTextFile, appHome } from "herdr";
+import { agents, spaces, machines, panes, run, openOverlay, exec, hc, theme, shared, setShared, watchFolder, window, layout, readTextFile, appHome, notify, props, closeOverlay, nextCommand } from "herdr";
 import { machineOrder, moveMachine, MAC_LOAD_SCRIPT, macLoad, PORTS_SCRIPT, assignPorts, portsOf, spaceFolders, changedCount, ciStatus, cpuPercent, prCard, connection, cpuTimes, duration, isWsl, loginOutcome, SAFE_MACHINE, memPercent, offlineTimes, parseListeners, portUrl, prsByBranch, tabLabel, tilde } from "./extras.mjs";
+// spaces-plus: Sleep and Wake.
+import { SLEEPING, WAKE_NOW, CLAUDE_SESSION_SCRIPT, DOC_SCRIPT, FOREGROUND_SCRIPT, agentOf, blockTerminals, busyAgents, claudeSession, docAnswer, docRequest, docSpace, leafLabel, leafOf, leaves, localId, parseForeground, sleepingList, sleepRecord, sleepSummary, splitSteps, withWeights } from "./sleep.mjs";
 
 function find(node, id) {
   if (node?.id === id) return node;
@@ -91,6 +94,9 @@ export function tone(t, status) {
 
 export default class Spaces extends View {
   init(_props, cx) {
+    // spaces-plus: the palette's Wake dialog is a copy of this mod that only lists sleeping spaces.
+    if (_props?.wake) return;
+    this.initSleep(cx);
     this.git = {}; // where() -> { name, branch, ahead, behind, repo, linked }, null: not a repo
     this.checked = {}; // where() -> when it was last looked at
     this.unsure = new Set(); // where()s git couldn't answer for (a machine away)
@@ -557,7 +563,7 @@ export default class Spaces extends View {
       const drawn = rows.map(draw);
       const at = rows.findIndex(r => r.w.active);
       if (at >= 0) this.activeAt = drawn.slice(0, at).reduce((n, d) => n + d.length, 0);
-      return drawn.flat();
+      return [...drawn.flat(), ...this.sleepRows(null, t, collapsed)]; // spaces-plus: sleeping spaces last
     }
     // spaces-plus: machines in the person's order (drag a header), each a card holding its spaces.
     const order = machineOrder(["", ...remote], shared("machines.order"));
@@ -611,7 +617,7 @@ export default class Spaces extends View {
       const card = (rows) => this.machineCard(key, order, rows, t, collapsed);
       if (!collapsed && rebuilt) return card([head]);
       // An empty machine offers its recently closed spaces back, up to three.
-      const again = collapsed || !connected ? [] : this.recent.filter((r) => (r.machine ?? null) === m && r.folder).slice(0, 3).map((r, n) =>
+      const again = collapsed || !connected ? [] : this.recent.filter((r) => (r.machine ?? null) === m && r.folder && !this.asleep(r)).slice(0, 3).map((r, n) =>
         h_flex().id(`recent-${m ?? "local"}-${n}`).h(24).flex_none().px(8).gap(7).items_center().rounded(7)
           .text_size(11.5).text_color(t.muted).hover(s => s.bg(t.hover).text_color(t.foreground))
           .tooltip(`Reopen ${r.name} in ${r.folder}`)
@@ -628,7 +634,7 @@ export default class Spaces extends View {
         .when(Boolean(view.action), el => el.child(this.connectButton(m, view.action, t)))] : [];
       const dimmed = (el) => (view ? el.opacity(0.6) : el);
       if (!folded && mine.some(r => r.w.active)) this.activeAt = cardAt;
-      return card([head, ...status, ...(folded ? [] : mine.length ? mine.flatMap(draw).map(dimmed) : connected ? [loading(m) ? loadingRow(m) : empty, ...again] : [])]);
+      return card([head, ...status, ...(folded ? [] : mine.length ? mine.flatMap(draw).map(dimmed) : connected ? [loading(m) ? loadingRow(m) : empty, ...again] : []), ...(folded ? [] : this.sleepRows(m, t, collapsed))]);
     });
   }
 
@@ -917,6 +923,7 @@ export default class Spaces extends View {
         cx.notify();
       })
       .on_mouse_down("right", () => this.menu(w))
+      .on_hover((h, cx) => this.hoverRow(w.id, h, cx)) // spaces-plus: the moon shows on hover
       .child(
         h_flex()
           .gap(9)
@@ -929,7 +936,8 @@ export default class Spaces extends View {
               .child(div().flex_shrink(0).max_w(150).truncate().text_color(t.foreground).child(name))
               .child(tree && g ? this.gitTail(g, tree, name, t, this.chips(w, g, t, ps)) : div().flex_1()))
             .when(Boolean(second), (el) => el.child(second)))
-          .when(w.status === "blocked", (el) => el.child(this.status(t, w.status))),
+          .when(w.status === "blocked", (el) => el.child(this.status(t, w.status)))
+          .when(this.hovered === w.id, (el) => el.child(this.sleepButton(w, t))),
       );
   }
 
@@ -960,6 +968,7 @@ export default class Spaces extends View {
 
   render() {
     const t = theme();
+    if (props()?.wake) return this.wakeDialog(t); // spaces-plus: the palette's Wake dialog
     const collapsed = narrow();
     const palette = ["ansi6", "ansi3", "ansi4", "ansi5", "ansi2", "ansi1"];
     const sp = spaces();
@@ -998,5 +1007,238 @@ export default class Spaces extends View {
         .on_size_change((_size, cx) => { if (this.activeAt >= 0) { this.scroll.scroll_to_item(this.activeAt); cx.notify(); } })
         .on_mouse_up("left", (_e, cx) => { this.pressed = null; this.machinePressed = null; this.machineOver = null; cx.notify(); })
         .children(list));
+  }
+
+  // spaces-plus: Sleep and Wake, with the logic in sleep.mjs. Records live in shared state, so they survive a restart;
+  // this computer keeps them, for other machines' spaces too.
+
+  initSleep(cx) {
+    this.hovered = null;
+    this.dozing = new Set(); // space ids going to sleep now
+    this.waking = new Set(); // record ids waking now
+    try { this.sleepFolded = new Set(JSON.parse(localStorage.getItem("sleep.folded") ?? "[]")); } catch { this.sleepFolded = new Set(); }
+    this.wakeSeen = shared(WAKE_NOW)?.at ?? null;
+    cx.spawn(async (cx) => {
+      for (;;) {
+        const c = await nextCommand();
+        if (c === "sleep") { const w = spaces().find((x) => x.active); if (w) this.sleep(w, cx); }
+        else if (c === "wake-last") { const r = sleepingList(shared(SLEEPING)).at(-1); if (r) this.wake(r, cx); }
+        else if (c === "wake") openOverlay({ mod: "spaces-plus", kind: "dialog", width: 460, height: 380, props: { wake: true } });
+      }
+    });
+    // The Wake dialog asks through shared state: its own copy closes before a wake is done.
+    cx.timer.every(300, (cx) => {
+      const ask = shared(WAKE_NOW);
+      if (!ask?.at || ask.at === this.wakeSeen) return;
+      this.wakeSeen = ask.at;
+      const rec = sleepingList(shared(SLEEPING)).find((r) => r.id === ask.id);
+      if (rec) this.wake(rec, cx);
+    });
+  }
+
+  hoverRow(id, on, cx) {
+    const next = on ? id : this.hovered === id ? null : this.hovered;
+    if (next !== this.hovered) { this.hovered = next; cx.notify(); }
+  }
+
+  // A recently closed space that is asleep shows once, as asleep.
+  asleep(r) {
+    return sleepingList(shared(SLEEPING)).some((x) => (x.machine ?? null) === (r.machine ?? null) && x.name === r.name);
+  }
+
+  sleepButton(w, t) {
+    const busy = this.dozing.has(w.id);
+    return div().id(`sleep-${w.id}`).size(20).flex_none().flex().items_center().justify_center().rounded(5)
+      .text_color(t.dim).hover((s) => s.bg(t.raised).text_color(t.foreground))
+      .tooltip(busy ? "Going to sleep…" : "Sleep: end its programs, wake it later from here")
+      .on_mouse_down("left", (_e, cx) => { cx.stop_propagation(); })
+      .on_mouse_up("left", (_e, cx) => { cx.stop_propagation(); if (!busy) cx.spawn(async (cx) => this.sleep(w, cx)); })
+      .child(svg(busy ? "mods/workspace-chrome/spinner.svg" : "mods/spaces-plus/moon.svg").size(13).when(busy, (el) => el.spin(900)));
+  }
+
+  // Runs `args` on the space's machine with a constant script; null when it can't.
+  async onMachine(machine, script, args, timeout = 10000) {
+    try {
+      const r = await exec("sh", ["-c", script, "sh", ...args], { on: machine, timeout });
+      return r.code === 0 ? r.stdout : null;
+    } catch { return null; }
+  }
+
+  async layoutDoc(method, params, machine) {
+    const out = await this.onMachine(null, DOC_SCRIPT, [docRequest(method, params, machine)], 15000);
+    if (out == null) throw new Error("herdr-core didn't answer");
+    return docAnswer(out);
+  }
+
+  // Writes down what the space holds, then closes it. Agents that are working or waiting for an answer
+  // keep it awake: Sleep refuses and says which.
+  async sleep(w, cx) {
+    const say = (title, body, level) => notify({ title, body, level });
+    const busy = busyAgents(agents(), w.id);
+    if (busy.length) return say(`${w.name} stays awake`, `${busy.map((a) => a.title || a.app || a.address).join(", ")}: ${busy.length > 1 ? "agents are" : "an agent is"} working or waiting for you. Sleep it once they're done.`, "warning");
+    if (this.dozing.has(w.id)) return;
+    this.dozing.add(w.id);
+    cx.notify();
+    try {
+      const m = w.machine ?? null;
+      const ds = docSpace((await this.layoutDoc("doc.get", {}, m)).value, w.id, m);
+      if (!ds) throw new Error("its layout isn't readable");
+      const terms = {}, extra = {};
+      for (const tab of ds.tabs ?? []) for (const id of blockTerminals(tab.root)) {
+        const r = await hc(["get", m ? `${m}/${id}` : id, "--json"]).catch(() => null);
+        let k = null;
+        try { k = r?.code === 0 ? JSON.parse(r.stdout) : null; } catch {}
+        terms[id] = k;
+        const x = (extra[id] = {});
+        if (k?.state === "live" && !k.foreground && k.pid) x.fgArgv = parseForeground(await this.onMachine(m, FOREGROUND_SCRIPT, [String(k.pid)]));
+        if (agentOf(k, k?.foreground?.argv ?? x.fgArgv) === "claude" && k.pid) x.claudeSession = claudeSession(await this.onMachine(m, CLAUDE_SESSION_SCRIPT, [String(k.pid)]));
+      }
+      const names = Object.fromEntries(panes().filter((p) => p.name).map((p) => [localId(p.pane, m), p.name]));
+      const rec = sleepRecord(w, ds, (b) => leafOf(b.content, terms[b.content?.terminal], extra[b.content?.terminal]), names, Date.now());
+      // It may have started working while this looked.
+      const late = busyAgents(agents(), w.id);
+      if (late.length) return say(`${w.name} stays awake`, `${late[0].title || late[0].app}: started working. Sleep it once it's done.`, "warning");
+      setShared(SLEEPING, [...sleepingList(shared(SLEEPING)), rec]);
+      run("space.close", { id: w.id, confirmed: true });
+      const lost = rec.tabs.flatMap((t) => leaves(t.tree)).filter((l) => l.note).map((l) => l.note);
+      say(`${w.name} is asleep`, lost.length ? `${lost.join("; ")}: it comes back as a shell.` : "Click it under its machine in Spaces to wake it.", lost.length ? "warning" : "success");
+    } catch (e) {
+      say(`Couldn't put ${w.name} to sleep`, String(e?.message ?? e), "error");
+    } finally {
+      this.dozing.delete(w.id);
+      cx.notify();
+    }
+  }
+
+  forget(rec) {
+    setShared(SLEEPING, sleepingList(shared(SLEEPING)).filter((r) => r.id !== rec.id));
+  }
+
+  // Builds the space again: its first tab with the space, the others as tabs, then each tab's splits,
+  // pane names and sizes. A record goes only once its space is back.
+  async wake(rec, cx) {
+    if (this.waking.has(rec.id)) return;
+    const m = rec.machine ?? null;
+    if (m && !machines().some((x) => x.name === m && x.layout === "ready")) {
+      notify({ title: `Can't wake ${rec.name} yet`, body: `${m} isn't connected.`, level: "warning" });
+      return;
+    }
+    this.waking.add(rec.id);
+    cx.notify();
+    const until = async (find, ms = 8000) => {
+      for (const end = Date.now() + ms; Date.now() < end; await cx.sleep(60)) {
+        const v = find();
+        if (v) return v;
+      }
+      throw new Error("Herdr didn't make it in time");
+    };
+    const terminal = (l) => ({ ...(l.folder ? { folder: l.folder } : {}), ...(l.argv ? { argv: l.argv } : {}) });
+    try {
+      const before = new Set(spaces().map((x) => x.id));
+      const lead = leaves(rec.tabs[0].tree)[0];
+      const own = lead.kind !== "mod";
+      run("space.new", { ...(rec.named ? { name: rec.name } : {}), ...(m ? { machine: m } : { machine: "" }),
+        ...(own ? terminal(lead) : {}), ...(own || !rec.folder ? {} : { folder: rec.folder }), ...(own && rec.tabs[0].named ? { tab: rec.tabs[0].name } : {}) });
+      const sid = (await until(() => spaces().find((x) => !before.has(x.id) && (x.machine ?? null) === m))).id;
+      const tabsOf = () => spaces().find((x) => x.id === sid)?.tabs ?? [];
+      const first = (await until(() => tabsOf()[0])).id;
+      const tabIds = own ? [first] : [];
+      for (const tab of rec.tabs.slice(own ? 1 : 0)) {
+        const known = new Set(tabsOf().map((x) => x.id));
+        const l = leaves(tab.tree)[0];
+        run("tab.new", { space: sid, focus: false, ...(tab.named ? { name: tab.name } : {}),
+          ...(l.kind === "mod" ? { mod: l.mod, ...(l.props ? { props: l.props } : {}) } : terminal(l)) });
+        tabIds.push((await until(() => tabsOf().find((x) => !known.has(x.id)))).id);
+      }
+      if (!own) run("tab.close", { id: first, confirmed: true });
+      for (const [i, tab] of rec.tabs.entries()) {
+        const order = leaves(tab.tree);
+        const pane = [await until(() => panes().find((p) => p.tab === tabIds[i])?.pane)];
+        for (const st of splitSteps(tab.tree)) {
+          const known = new Set(panes().filter((p) => p.tab === tabIds[i]).map((p) => p.pane));
+          const l = order[st.leaf];
+          if (l.kind === "mod") run("pane.split", { pane: pane[st.at], direction: st.dir, mod: l.mod, ...(l.props ? { props: l.props } : {}) });
+          else {
+            // pane.split takes no folder; terminal.open does, beside the focused pane.
+            run("pane.focus", { pane: pane[st.at] });
+            run("terminal.open", { place: st.dir, ...terminal(l) });
+          }
+          pane[st.leaf] = await until(() => panes().find((p) => p.tab === tabIds[i] && !known.has(p.pane))?.pane);
+        }
+        order.forEach((l, k) => { if (l.name && pane[k]) run("pane.rename", { pane: pane[k], name: l.name }); });
+      }
+      if (tabIds[0]) run("tab.select", { id: tabIds[0] });
+      // Sizes: the layout document, once the app has written the splits; equal sizes if it never fits.
+      for (let n = 0; n < 20; n++) {
+        const got = await this.layoutDoc("doc.get", {}, m);
+        const fit = withWeights(got.value, sid, m, rec, tabIds);
+        if (fit.skip) break;
+        if (fit.value) {
+          try { await this.layoutDoc("doc.set", { value: fit.value, version: got.version }, m); break; } catch (e) { if (String(e?.message) !== "conflict") break; }
+        }
+        await cx.sleep(250);
+      }
+      this.forget(rec);
+    } catch (e) {
+      notify({ title: `Couldn't wake ${rec.name}`, body: `${String(e?.message ?? e)}. It stays asleep; what came back so far stays open.`, level: "error" });
+    } finally {
+      this.waking.delete(rec.id);
+      cx.notify();
+    }
+  }
+
+  // Under each machine: its sleeping spaces, dimmed with a moon, folded behind one line.
+  sleepRows(m, t, collapsed) {
+    const list = sleepingList(shared(SLEEPING)).filter((r) => (r.machine ?? null) === m);
+    if (collapsed || !list.length) return [];
+    const key = m ?? "";
+    const folded = this.sleepFolded?.has(key);
+    const head = h_flex().id(`asleep-${key || "local"}`).h(24).flex_none().px(8).gap(7).items_center().rounded(7)
+      .text_size(11.5).text_color(t.dim).hover((s) => s.bg(t.hover).text_color(t.foreground))
+      .on_click((_e, cx) => {
+        if (folded) this.sleepFolded.delete(key); else this.sleepFolded.add(key);
+        localStorage.setItem("sleep.folded", JSON.stringify([...this.sleepFolded]));
+        cx.notify();
+      })
+      .child(svg("mods/spaces-plus/moon.svg").size(12).flex_none())
+      .child(div().flex_1().child(`${list.length} asleep`))
+      .child(svg(`mods/workspace-chrome/chevron-${folded ? "right" : "down"}.svg`).size(11).flex_none());
+    if (folded) return [head];
+    return [head, ...list.map((r) => this.sleepRow(r, t))];
+  }
+
+  sleepRow(r, t) {
+    const waking = this.waking?.has(r.id);
+    const tip = [`Wake ${r.name}`, ...r.tabs.map((tab, i) => `${tab.named ? tab.name : `Tab ${i + 1}`}: ${leaves(tab.tree).map((l) => `${leafLabel(l)}${l.folder ? ` in ${tilde(l.folder)}` : ""}`).join(", ")}`)].join("\n");
+    return h_flex().id(`asleep-${r.id}`).h(34).flex_none().pl(8).pr(4).gap(7).items_center().rounded(7)
+      .opacity(waking ? 1 : 0.65).text_color(t.muted).hover((s) => s.bg(t.hover).text_color(t.foreground).opacity(1))
+      .tooltip(tip)
+      .on_click((_e, cx) => { if (!waking) cx.spawn(async (cx) => this.wake(r, cx)); })
+      .child(svg(waking ? "mods/workspace-chrome/spinner.svg" : "mods/spaces-plus/moon.svg").size(12).flex_none().text_color(t.dim).when(waking, (el) => el.spin(900)))
+      .child(v_flex().flex_1().min_w(0)
+        .child(div().min_w(0).truncate().text_size(12).child(waking ? `Waking ${r.name}…` : r.name))
+        .child(div().min_w(0).truncate().text_size(10.5).text_color(t.dim).child(sleepSummary(r))))
+      .child(div().id(`forget-${r.id}`).size(18).flex_none().flex().items_center().justify_center().rounded(4).text_color(t.dim)
+        .hover((s) => s.bg(t.raised).text_color(t.foreground))
+        .tooltip("Forget it: don't wake it. Its agents' sessions stay in their own history.")
+        .on_click((_e, cx) => { cx.stop_propagation(); this.forget(r); cx.notify(); })
+        .child(svg("mods/workspace-chrome/x.svg").size(11)));
+  }
+
+  // The palette's Wake: every sleeping space, by machine; a click wakes it in the sidebar's copy.
+  wakeDialog(t) {
+    const list = sleepingList(shared(SLEEPING));
+    const close = () => closeOverlay(props().overlay);
+    const row = (r) => h_flex().id(`wake-${r.id}`).h(40).flex_none().px(10).gap(9).items_center().rounded(7)
+      .cursor_pointer().hover((s) => s.bg(t.hover))
+      .on_click(() => { setShared(WAKE_NOW, { id: r.id, at: Date.now() }); close(); })
+      .child(svg("mods/spaces-plus/moon.svg").size(14).flex_none().text_color(t.dim))
+      .child(v_flex().flex_1().min_w(0)
+        .child(div().truncate().text_size(13).text_color(t.foreground).child(r.name))
+        .child(div().truncate().text_size(11).text_color(t.dim).child(`${r.machine ?? "This computer"} · ${sleepSummary(r)}`)));
+    return v_flex().size_full().bg(t.popover).p(12).gap(8).text_color(t.foreground)
+      .child(div().text_size(15).font_semibold().child("Wake a space"))
+      .child(div().text_size(12).text_color(t.muted).child(list.length ? "Its tabs, splits and folders come back; agents resume their conversation." : "Nothing is asleep. Hover a space in the Spaces list and click its moon, or run Spaces: sleep this space."))
+      .child(v_flex().flex_1().min_h(0).gap(2).overflow_y_scrollbar().children(list.map(row)));
   }
 }

@@ -1,6 +1,11 @@
 {
   "place": "none",
   "title": "Spaces",
+  "palette": [
+    { "title": "Spaces: sleep this space", "command": "spaces-plus.sleep", "words": "suspend park idle battery stop hibernate" },
+    { "title": "Spaces: wake a sleeping space…", "command": "spaces-plus.wake", "words": "resume restore asleep sleeping" },
+    { "title": "Spaces: wake the last space put to sleep", "command": "spaces-plus.wake-last", "words": "undo resume restore asleep sleeping" }
+  ],
   "link_handlers": [
     {
       "kind": "url",

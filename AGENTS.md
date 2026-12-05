@@ -11,7 +11,7 @@ integrations that make coding agents report their session IDs to it:
 | Path | What |
 |---|---|
 | `agents-ids/` | Herdr's `agents` mod + session-ID line + Recent sessions with Resume |
-| `spaces-plus/` | Herdr's `spaces` mod + git line, status, tabs, ports, PR badge, machine load |
+| `spaces-plus/` | Herdr's `spaces` mod + git line, status, tabs, ports, PR badge, machine load, Sleep and Wake |
 | `sysstat/` | Status bar: CPU (sparkline), memory, AMD GPU of the shown space's machine |
 | `sessions/` | Search past Hermes, Pi and PiG sessions (overlay) and resume one in a new tab |
 | `usage/` | Status bar: AI provider quota from a configured collector command (Kuota JSON) |

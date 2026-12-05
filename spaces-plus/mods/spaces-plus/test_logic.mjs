@@ -216,4 +216,108 @@ assert.deepEqual(moveMachine(["", "alpha"], "alpha", "alpha"), ["", "alpha"]);
   assert.equal(sshHost("user alex\nhostname 100.64.0.9\nport 22"), "100.64.0.9");
   assert.equal(sshHost(""), null);
 }
+// Sleep and Wake.
+{
+  const S = await import("./sleep.mjs");
+  const claudeTerm = { pid: 10, cwd: "/home/alex", status: { app: "claude-code", state: "idle" }, labels: {},
+    foreground: { argv: ["claude"], cwd: "/home/alex/code/web", pid: 11 } };
+  // Claude: the session from its own record when nothing else says it.
+  assert.equal(S.claudeSession(`${JSON.stringify({ pid: 11, sessionId: "0b1c2d3e-aaaa" })}\n----\n${JSON.stringify({ pid: 12, sessionId: "ffff-1234" })}\n----\n`), "0b1c2d3e-aaaa");
+  assert.equal(S.claudeSession(`${JSON.stringify({ pid: 11, sessionId: "x; rm" })}\n----\n${JSON.stringify({ pid: 12, sessionId: "ffff-1234" })}\n----\n`), "ffff-1234");
+  assert.equal(S.claudeSession("not json"), null);
+  assert.equal(S.claudeSession(""), null);
+  // Herdr's wrapper around a started agent or command is looked through.
+  const wrapped = ["/opt/homebrew/bin/fish", "-lic", "command $argv[2..]; exec $argv[1] -li", "/opt/homebrew/bin/fish", "claude", "say hi"];
+  assert.deepEqual(S.unwrap(wrapped), ["claude", "say hi"]);
+  assert.deepEqual(S.unwrap(["/bin/zsh", "-lic", '"$@"; exec "$0" -li', "/bin/zsh", "btop"]), ["btop"]);
+  assert.deepEqual(S.unwrap(["sh", "-c", 'echo hi', "sh", "x"]), ["sh", "-c", "echo hi", "sh", "x"]);
+  const viaWrapper = { pid: 10, status: { app: "claude-code" }, labels: {}, foreground: { argv: wrapped, cwd: "/home/alex/code", pid: 10 } };
+  assert.equal(S.leafOf({ terminal: "t1" }, viaWrapper, { claudeSession: "0b1c2d3e-aaaa" }).kind, "agent");
+  assert.deepEqual(S.leafOf({ terminal: "t1" }, { pid: 10, foreground: { argv: ["/bin/zsh", "-lic", '"$@"; exec "$0" -li', "/bin/zsh", "btop"], cwd: "/home/alex" } }), { kind: "command", argv: ["btop"], folder: "/home/alex" });
+  assert.deepEqual(S.leafOf({ terminal: "t1" }, claudeTerm, { claudeSession: "0b1c2d3e-aaaa" }),
+    { kind: "agent", app: "claude", session: "0b1c2d3e-aaaa", argv: ["claude", "--resume", "0b1c2d3e-aaaa"], folder: "/home/alex/code/web" });
+  // The label wins, then the record, then the id it was started with.
+  const labelled = { ...claudeTerm, labels: { "agent.app": "claude", "agent.session": "label-1234" } };
+  assert.equal(S.leafOf({ terminal: "t1" }, labelled, { claudeSession: "file-1234" }).session, "label-1234");
+  const resumed = { ...claudeTerm, foreground: { ...claudeTerm.foreground, argv: ["claude", "--resume", "argv-1234"] } };
+  assert.equal(S.leafOf({ terminal: "t1" }, resumed).session, "argv-1234");
+  // An agent without any id comes back as a shell in its folder, saying why.
+  assert.deepEqual(S.leafOf({ terminal: "t1" }, claudeTerm), { kind: "shell", folder: "/home/alex/code/web", note: "Claude had no session id to resume" });
+  // Codex from its argv; a label of another agent doesn't count.
+  const codex = { pid: 1, status: { app: "codex" }, labels: { "agent.app": "pi", "agent.session": "pi-123456" }, foreground: { argv: ["codex", "resume", "cx-123456"], cwd: "/home/alex" } };
+  assert.deepEqual(S.leafOf({ terminal: "t2" }, codex).argv, ["codex", "resume", "cx-123456"]);
+  // A monitor runs again; a plain shell stays a shell; an agent that quit leaves a shell.
+  const btop = { pid: 1, cwd: "/home/alex", foreground: { argv: ["watch", "-n", "1", "nvidia-smi"], cwd: "/home/alex/gpu" } };
+  assert.deepEqual(S.leafOf({ terminal: "t3" }, btop), { kind: "command", argv: ["watch", "-n", "1", "nvidia-smi"], folder: "/home/alex/gpu" });
+  assert.deepEqual(S.leafOf({ terminal: "t4" }, { pid: 1, cwd: "/home/alex", foreground: { argv: ["/usr/bin/fish", "-l"], cwd: "/home/alex/x" } }), { kind: "shell", folder: "/home/alex/x" });
+  assert.equal(S.leafOf({ terminal: "t5" }, { ...claudeTerm, foreground: { argv: ["-zsh"], cwd: "/home/alex" } }).kind, "shell");
+  // Herdr couldn't read the foreground: the script's answer fills in.
+  assert.deepEqual(S.leafOf({ terminal: "t6" }, { pid: 1, cwd: "/home/alex" }, { fgArgv: S.parseForeground("top\n") }), { kind: "command", argv: ["top"], folder: "/home/alex" });
+  assert.deepEqual(S.parseForeground("watch\n-n\n1\nnvidia-smi\n"), ["watch", "-n", "1", "nvidia-smi"]);
+  assert.deepEqual(S.parseForeground("watch -n 1 nvidia-smi"), ["watch", "-n", "1", "nvidia-smi"]);
+  assert.equal(S.parseForeground(""), null);
+  assert.deepEqual(S.leafOf({ terminal: "t7" }, { pid: 1, cwd: "/home/alex" }, { fgArgv: S.parseForeground("/usr/bin/fish -l\n") }), { kind: "shell", folder: "/home/alex" });
+  assert.deepEqual(S.leafOf({ mod: "git-graph", props: { folder: "/home/alex/code" } }, null), { kind: "mod", mod: "git-graph", props: { folder: "/home/alex/code" } });
+
+  // A layout document's tab: A | (B over C over D) | E, sizes kept.
+  const doc = { spaces: [
+    { id: "sp-other", folder: "", name: "", tabs: [] },
+    { id: "sp1", folder: "/home/alex/code", name: "web", tabs: [
+      { id: "tb1", name: "work", root: { id: "tb1", type: "row", children: [
+        { id: "pA", type: "block", content: { terminal: "t1" }, size: { weight: 0.5 } },
+        { id: "s1", type: "column", size: { weight: 0.3 }, children: [
+          { id: "pB", type: "block", content: { terminal: "t2" } },
+          { id: "pC", type: "block", content: { mod: "git-graph", props: { folder: "/home/alex/code" } } },
+          { id: "pD", type: "block", content: { terminal: "t3" } }] },
+        { id: "pE", type: "block", content: { terminal: "t4" }, size: { weight: 0.2 } }] } },
+      { id: "tb2", name: "", root: { id: "tb2", type: "row", children: [{ id: "pF", type: "block", content: { terminal: "t5" } }] } }] }] };
+  const ds = S.docSpace(doc, "vps/sp1", "vps");
+  assert.equal(ds.name, "web");
+  assert.deepEqual(S.blockTerminals(ds.tabs[0].root), ["t1", "t2", "t3", "t4"]);
+  const space = { id: "vps/sp1", machine: "vps", name: "web", named: true, folder: "/home/alex/code",
+    tabs: [{ id: "vps/tb1", name: "work", named: true }, { id: "vps/tb2", name: "2", named: false }] };
+  const leafAt = (b) => (b.content.mod ? S.leafOf(b.content, null) : { kind: "shell", folder: `/home/alex/${b.content.terminal}` });
+  const rec = S.sleepRecord(space, ds, leafAt, { pE: "logs" }, 1000);
+  assert.equal(rec.id, "vps/sp1@1000");
+  assert.deepEqual([rec.machine, rec.name, rec.named, rec.folder], ["vps", "web", true, "/home/alex/code"]);
+  assert.deepEqual(rec.tabs.map((t) => [t.name, t.named]), [["work", true], ["", false]]);
+  const tree = rec.tabs[0].tree;
+  assert.deepEqual(S.leaves(tree).map(S.leafLabel), ["shell", "shell", "git-graph", "shell", "shell"]);
+  assert.equal(S.leaves(tree)[4].name, "logs");
+  assert.deepEqual([tree.split, tree.children[1].split, tree.children[1].weight, tree.children[2].weight], ["right", "down", 0.3, 0.2]);
+  // Build order: A|B, B|E, then B over C, C over D.
+  assert.deepEqual(S.splitSteps(tree), [
+    { at: 0, dir: "right", leaf: 1 }, { at: 1, dir: "right", leaf: 4 },
+    { at: 1, dir: "down", leaf: 2 }, { at: 2, dir: "down", leaf: 3 }]);
+  assert.deepEqual(S.splitSteps(rec.tabs[1].tree), []);
+  assert.equal(S.sleepSummary(rec), "2 tabs · shell, git-graph");
+
+  // Wake: the new space's tabs get the saved sizes once they have the saved shape.
+  const fresh = JSON.parse(JSON.stringify(doc));
+  const woken = fresh.spaces[1];
+  woken.id = "sp9";
+  woken.tabs[0].id = "tb8";
+  woken.tabs[1].id = "tb9";
+  for (const n of [woken.tabs[0].root.children[0], woken.tabs[0].root.children[1], woken.tabs[0].root.children[2]]) n.size = { weight: 1 / 3 };
+  const out = S.withWeights(fresh, "vps/sp9", "vps", rec, ["vps/tb8", "vps/tb9"]);
+  const kids = out.value.spaces[1].tabs[0].root.children;
+  assert.deepEqual(kids.map((k) => k.size.weight), [0.5, 0.3, 0.2]);
+  assert.equal(out.value.spaces[0], fresh.spaces[0]);
+  assert.deepEqual(S.withWeights(out.value, "vps/sp9", "vps", rec, ["vps/tb8", "vps/tb9"]), { skip: true });
+  woken.tabs[0].root.children.pop();
+  assert.deepEqual(S.withWeights(fresh, "vps/sp9", "vps", rec, ["vps/tb8", "vps/tb9"]), { wait: true });
+  assert.deepEqual(S.withWeights(fresh, "vps/sp9", "vps", rec, ["vps/tb8", "vps/tb7"]), { wait: true });
+  assert.deepEqual(S.withWeights(fresh, "sp-gone", null, rec, []), { skip: true });
+
+  assert.deepEqual(S.busyAgents([{ space: "a", status: "working" }, { space: "a", status: "idle" }, { space: "b", status: "blocked" }, { space: "a", status: "blocked" }], "a").map((a) => a.status), ["working", "blocked"]);
+  assert.deepEqual(S.sleepingList([rec, null, { id: 3 }, { id: "x", tabs: [] }]), [rec]);
+  assert.equal(S.sleepingList("nope").length, 0);
+  assert.equal(JSON.parse(S.docRequest("doc.get", {}, "vps")).params.on, "vps");
+  assert.equal(JSON.parse(S.docRequest("doc.get", {}, null)).params.on, undefined);
+  assert.deepEqual(S.docAnswer('{"id":1,"jsonrpc":"2.0","result":{"version":3}}\n'), { version: 3 });
+  assert.throws(() => S.docAnswer('{"id":1,"error":{"code":-32000,"message":"conflict","data":{"kind":"conflict"}}}'), /conflict/);
+  assert.equal(S.isShell("/opt/homebrew/bin/fish"), true);
+  assert.equal(S.isShell("btop"), false);
+  assert.equal(S.resumeArgv("__proto__", "abcd1234"), null);
+}
 console.log("ok");

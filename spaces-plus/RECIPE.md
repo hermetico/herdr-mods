@@ -4,7 +4,8 @@ Herdr's Spaces list, telling you more without opening anything: what changed in 
 many tabs it has, which space has an agent working or waiting on you, and the active space's tabs right
 under it. It also shows the ports a space's programs listen on and the pull request of its branch (click
 either to open it), and how busy each machine is. Machines show how many spaces they hold, and an empty
-machine offers its recently closed spaces back.
+machine offers its recently closed spaces back. A space you aren't using can sleep: its programs end,
+so it costs no battery, and it waits under its machine until a click wakes it as it was.
 
 ![Spaces Plus](preview.png)
 
@@ -111,7 +112,45 @@ Click opens it on GitHub.
   pane-plus's header mark. Only herdr-core's state goes in, never a card's own logins, so every
   window writes the same thing. It is emptied when the mod closes.
 - **Recent spaces** (up to 3, clock icon, `name · ~/folder`) under a machine with no spaces; click
-  reopens one with `space.new`.
+  reopens one with `space.new`. A recent space that is asleep shows only as asleep.
+- **Sleep:** hover a space row and click the moon at its right, `moon.svg` from lucide, or run
+  **Spaces: sleep this space** from the palette for the shown space. Sleep refuses, with a warning
+  toast naming them, while an agent in the space is `working` or `blocked`: it never cuts off work
+  or a question waiting for you. Otherwise it writes the space down, then closes it with
+  `space.close`, which ends every terminal in it and their sub-agents. What it writes, per pane:
+  - **an agent** resumes its conversation: `claude --resume <id>`, `codex resume <id>`, `pi` and
+    `pig --session <id>`, `opencode --session <id>`, `hermes --resume <id>`. The id comes from the
+    terminal's `agent.session` label, which the repo's SessionStart hook writes; else, for Claude
+    Code, from its own record of the running process, `~/.claude/sessions/<pid>.json`, found among
+    the processes under the terminal by `CLAUDE_SESSION_SCRIPT`; else from the `--resume` or
+    `--session` it was started with. An agent with no id comes back as a shell in its folder, and
+    the toast says so.
+  - **a program in front of the shell**, such as `btop`, `top` or `watch nvidia-smi`, runs again in
+    a shell that stays when it quits. It's `hc get`'s `foreground`, looking through the wrapper
+    Herdr starts a tab's `argv` in. When Herdr can't read it, as for macOS's setuid `top`,
+    `FOREGROUND_SCRIPT` asks `ps` for the leader of the tty's foreground process group, with exact
+    arguments from `/proc/<pid>/cmdline` on Linux.
+  - **a plain shell** comes back as a shell in its last folder.
+  - **a mod pane** comes back with its props.
+
+  The space's tabs, their names, the splits and their sizes come from the machine's layout document,
+  read with `doc.get` through `hc connect`: the same tree Herdr keeps, `row` for side by side and
+  `column` for stacked, with each pane's weight and name.
+- **Sleeping spaces** sit at the bottom of their machine's card under `☾ n asleep`, which folds
+  them; the fold is kept per window in `localStorage` as `sleep.folded`. A row is 34px, at 65% until
+  hovered: the moon, the space's name, and `2 tabs · Claude, btop, shell` under it. Hover for every
+  tab's panes and folders. Click to wake; the × forgets it without waking. **Spaces: wake a sleeping
+  space…** opens a dialog of them all, and **Spaces: wake the last space put to sleep** undoes the
+  last Sleep.
+- **Wake** builds the space again on its machine: `space.new` with the first tab's first pane and its
+  name, `tab.new` for each other tab, then each tab's splits, pane names with `pane.rename`, and
+  finally the sizes. A split's new terminal opens with `pane.focus` and `terminal.open`, since
+  `pane.split` takes no folder; a mod pane splits off with `pane.split`. `splitSteps` orders the
+  splits so each pane is split off the one before it, siblings first: Herdr puts a split in the
+  same direction beside its pane, in the same row or column. The sizes go into the layout document
+  with one `doc.set`, against the version just read, once the new tabs have the saved shape; on a
+  conflict it reads again. If it never fits, the panes keep equal sizes. The record goes once the
+  space is back; if Wake fails, it stays asleep and a toast says why.
 
 **How it behaves:** click a space to switch, a tab row to select that tab; right-click and drag as in
 `spaces`. Working times refresh every 30 s. Git is re-read when the space's folder changes. Ports are
@@ -134,7 +173,11 @@ a rail nothing is polled: the rail shows none of it. While the window is hidden,
 `exec("gh", …)`, `cx.open_url(url)` in the click handlers, `window()?.platform`, `readTextFile("/proc/…", { on })`,
 `spaces()`, `machines()`, `panes()` (tab titles, agent names), `exec("git", ["status", "--porcelain=v2", "--branch"])`,
 `readTextFile(appHome() + "/view.json")` for `recent` (no herdr function returns it), `run("tab.select")`,
-`run("space.new")`, `run("space.close")`, `exec("expect", ["…/login.exp", machine])` and `hc(["machine", "ls", "--json"])` for logins, and icons from the shipped `workspace-chrome` mod (`spinner.svg`, `clock.svg`,
+`run("space.new")`, `run("space.close")`, `exec("expect", ["…/login.exp", machine])` and `hc(["machine", "ls", "--json"])` for logins.
+Sleep and Wake live in `sleep.mjs`, pure: `leafOf`, `captureTree`, `sleepRecord`, `splitSteps`, `withWeights`,
+`unwrap`, `claudeSession`, `parseForeground` and the constant scripts. They use `hc(["get", address, "--json"])`,
+`exec("sh", ["-c", SCRIPT, "sh", arg], { on })`, `notify`, `shared`/`setShared` for the records and
+`run("space.new" | "tab.new" | "tab.close" | "pane.split" | "pane.focus" | "terminal.open" | "pane.rename" | "space.close")`; icons from the shipped `workspace-chrome` mod (`spinner.svg`, `clock.svg`,
 `chevron-right.svg`, `chevron-down.svg`).
 
 **Watch out:**
@@ -151,6 +194,17 @@ a rail nothing is polled: the rail shows none of it. While the window is hidden,
 - The WSL check can't tell a WSL instance on this computer from one on another PC (the mod knows no
   machine's host), so a WSL machine on another PC also gets `localhost` links, which point at this
   computer instead.
+- Sleeping records are kept by this window's app, in shared state, for every machine. Another
+  computer's Herdr doesn't see them, and waking a remote space needs that machine connected.
+- Wake starts a new space: its id and terminal addresses are new, and it isn't where the old one
+  was in the list. Scrollback is gone, and a program that was mid-task starts over: Sleep is for
+  idle spaces.
+- Wake's splits move the keyboard focus to each new pane as it builds, so typing during a wake can
+  land in the waking space.
+- A command runs again with the arguments it had. On macOS, when only `ps` could read it, quoted
+  arguments with spaces are split at the spaces.
+- Herdr's right-click menu for a space is the shipped `menu` mod, which no mod can add to, so Sleep
+  is the hover moon and the palette.
 - The mod is a copy: when Herdr ships a new `spaces`, merge it (see the repo's README).
 
 **Done when:**
@@ -160,3 +214,7 @@ a rail nothing is polled: the rail shows none of it. While the window is hidden,
 - An agent waiting for approval shows `Needs you` on its space.
 - `python3 -m http.server 5173 --bind 127.0.0.1` in a space's folder shows `:5173` within 10 s; a
   worktree on a branch with an open PR shows its `#number`.
+- A space of your own with two named tabs, a split, a Claude Code pane that has answered once, `top`
+  and a shell in another folder: Sleep ends all of its processes and lists it under `1 asleep`;
+  Spaces: wake the last space put to sleep brings back the tabs, splits, sizes, folders, `top`
+  running, and Claude in the same conversation.
