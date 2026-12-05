@@ -137,14 +137,16 @@ Click opens it on GitHub.
   read with `doc.get` through `hc connect`: the same tree Herdr keeps, `row` for side by side and
   `column` for stacked, with each pane's weight and name.
 - **Sleeping spaces** sit at the bottom of their machine's card under `☾ n asleep`, which folds
-  them; the fold is kept per window in `localStorage` as `sleep.folded`. A row is 34px, at 65% until
-  hovered: the moon, the space's name, and `2 tabs · Claude, btop, shell` under it. Hover for every
-  tab's panes and folders. Click to wake; the × forgets it without waking. **Spaces: wake a sleeping
-  space…** opens a dialog of them all, and **Spaces: wake the last space put to sleep** undoes the
-  last Sleep.
+  them; the fold is kept per window in `localStorage` as `sleep.folded`. A row is 34px: the moon,
+  the space's name, and `2 tabs · Claude, btop, shell` under it at 65%, and a **Wake** button with a
+  sun, `sun.svg` from lucide, on `raised` with a `border` line. The button and the whole row wake
+  it. Hover for every tab's panes and folders. There is no forget: a space you don't want back can
+  be woken and closed. **Spaces: wake a sleeping space…** opens a dialog of them all, and **Spaces:
+  wake the last space put to sleep** undoes the last Sleep.
 - **Wake** builds the space again on its machine: `space.new` with the first tab's first pane and its
-  name, `tab.new` for each other tab, then each tab's splits, pane names with `pane.rename`, and
-  finally the sizes. A split's new terminal opens with `pane.focus` and `terminal.open`, since
+  name, `tab.new` for each other tab, then each tab's splits and pane names with `pane.rename`. Then
+  it selects the tab that was showing, focuses that tab's first pane, moves the space back to its
+  place in the list with `space.move`, and sets the sizes. A split's new terminal opens with `pane.focus` and `terminal.open`, since
   `pane.split` takes no folder; a mod pane splits off with `pane.split`. `splitSteps` orders the
   splits so each pane is split off the one before it, siblings first: Herdr puts a split in the
   same direction beside its pane, in the same row or column. The sizes go into the layout document
@@ -153,7 +155,9 @@ Click opens it on GitHub.
   space is back; if Wake fails, it stays asleep and a toast says why.
 
 **How it behaves:** click a space to switch, a tab row to select that tab; right-click and drag as in
-`spaces`. Working times refresh every 30 s. Git is re-read when the space's folder changes. Ports are
+`spaces`. The list scrolls to the active space only when the active space changes, and not when the
+new one is in the machine card already revealed, since it was just picked there. A re-render, a
+timer or the list changing size never scrolls it, so a scrolled list stays where you left it. Working times refresh every 30 s. Git is re-read when the space's folder changes. Ports are
 read every 10 s per machine, from a constant script: `ss -ltnpH` plus each listener's `/proc/<pid>/cwd`
 on Linux, `lsof` on macOS. A socket belongs to the space whose folder, or one of whose panes' live folders, holds the
 program's folder most closely (a worktree's server shows on the worktree, not on the checkout around it); home folders take
@@ -200,7 +204,9 @@ Sleep and Wake live in `sleep.mjs`, pure: `leafOf`, `captureTree`, `sleepRecord`
   was in the list. Scrollback is gone, and a program that was mid-task starts over: Sleep is for
   idle spaces.
 - Wake's splits move the keyboard focus to each new pane as it builds, so typing during a wake can
-  land in the waking space.
+  land in the waking space. The space shows at the end of its machine's list for that moment.
+- A space picked with the keyboard inside the card already revealed isn't scrolled to, when it is
+  out of view.
 - A command runs again with the arguments it had. On macOS, when only `ps` could read it, quoted
   arguments with spaces are split at the spaces.
 - Herdr's right-click menu for a space is the shipped `menu` mod, which no mod can add to, so Sleep

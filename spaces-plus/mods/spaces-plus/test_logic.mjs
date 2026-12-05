@@ -274,13 +274,14 @@ assert.deepEqual(moveMachine(["", "alpha"], "alpha", "alpha"), ["", "alpha"]);
   const ds = S.docSpace(doc, "vps/sp1", "vps");
   assert.equal(ds.name, "web");
   assert.deepEqual(S.blockTerminals(ds.tabs[0].root), ["t1", "t2", "t3", "t4"]);
-  const space = { id: "vps/sp1", machine: "vps", name: "web", named: true, folder: "/home/alex/code",
-    tabs: [{ id: "vps/tb1", name: "work", named: true }, { id: "vps/tb2", name: "2", named: false }] };
+  const space = { id: "vps/sp1", index: 4, machine: "vps", name: "web", named: true, folder: "/home/alex/code",
+    tabs: [{ id: "vps/tb1", name: "work", named: true, active: false }, { id: "vps/tb2", name: "2", named: false, active: true }] };
   const leafAt = (b) => (b.content.mod ? S.leafOf(b.content, null) : { kind: "shell", folder: `/home/alex/${b.content.terminal}` });
   const rec = S.sleepRecord(space, ds, leafAt, { pE: "logs" }, 1000);
   assert.equal(rec.id, "vps/sp1@1000");
   assert.deepEqual([rec.machine, rec.name, rec.named, rec.folder], ["vps", "web", true, "/home/alex/code"]);
-  assert.deepEqual(rec.tabs.map((t) => [t.name, t.named]), [["work", true], ["", false]]);
+  assert.deepEqual(rec.tabs.map((t) => [t.name, t.named, t.active]), [["work", true, false], ["", false, true]]);
+  assert.equal(rec.index, 4);
   const tree = rec.tabs[0].tree;
   assert.deepEqual(S.leaves(tree).map(S.leafLabel), ["shell", "shell", "git-graph", "shell", "shell"]);
   assert.equal(S.leaves(tree)[4].name, "logs");

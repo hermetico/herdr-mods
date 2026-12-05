@@ -3,7 +3,7 @@
 // `node test_logic.mjs` loads it.
 //
 // A sleeping space is a record kept in shared state under SLEEPING:
-//   { id, machine, name, named, folder, slept_at, tabs: [{ name, named, tree }] }
+//   { id, machine, name, named, folder, index, slept_at, tabs: [{ name, named, active, tree }] }
 // `tree` follows the machine's own layout document: a split is { split: "right" | "down", weight,
 // children }, a pane is a leaf { kind, folder, argv?, app?, session?, mod?, props?, name?, weight }.
 // Leaf kinds: "agent" resumes its session, "command" runs again what was in front of the shell,
@@ -189,9 +189,9 @@ export function sleepRecord(space, ds, leafAt, names, now) {
       const leaf = leafAt(block);
       return names[block.id] ? { ...leaf, name: names[block.id] } : leaf;
     });
-    return { name: named ? (info.get(tab.id)?.name ?? tab.name) : "", named, tree };
+    return { name: named ? (info.get(tab.id)?.name ?? tab.name) : "", named, active: Boolean(info.get(tab.id)?.active), tree };
   });
-  return { id: `${space.id}@${now}`, machine: space.machine ?? null, name: space.name, named: Boolean(space.named), folder: ds.folder || space.folder || "", slept_at: now, tabs };
+  return { id: `${space.id}@${now}`, machine: space.machine ?? null, name: space.name, named: Boolean(space.named), folder: ds.folder || space.folder || "", index: space.index ?? null, slept_at: now, tabs };
 }
 
 /** Agents in the space that Sleep would cut off: working, or waiting for an answer. */

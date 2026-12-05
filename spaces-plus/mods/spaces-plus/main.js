@@ -551,6 +551,7 @@ export default class Spaces extends View {
     // Where the active space lands among the list's children, so the list can scroll to it. Each
     // machine is one card, so it's the card's place.
     this.activeAt = -1;
+    this.activeIsCard = false; // spaces-plus: activeAt names a machine card, not a row
     const remote = [...new Set([...rows.map(r => r.w.machine).filter(Boolean), ...this.machines.map(m => m.name), ...Object.keys(this.reconnecting)])].sort();
     const loading = m => {
       const layout = machines().find(k => k.name === m)?.layout;
@@ -633,7 +634,7 @@ export default class Spaces extends View {
         .child(div().flex_1().min_w(0).truncate().child(view.text))
         .when(Boolean(view.action), el => el.child(this.connectButton(m, view.action, t)))] : [];
       const dimmed = (el) => (view ? el.opacity(0.6) : el);
-      if (!folded && mine.some(r => r.w.active)) this.activeAt = cardAt;
+      if (!folded && mine.some(r => r.w.active)) { this.activeAt = cardAt; this.activeIsCard = true; }
       return card([head, ...status, ...(folded ? [] : mine.length ? mine.flatMap(draw).map(dimmed) : connected ? [loading(m) ? loadingRow(m) : empty, ...again] : []), ...(folded ? [] : this.sleepRows(m, t, collapsed))]);
     });
   }
@@ -984,11 +985,15 @@ export default class Spaces extends View {
     if (changed) setShared("space.colors", kept);
     const list = this.grouped(t, collapsed);
     // Bring the active space into view when it, or its place in the list, changes; a row already in view stays put.
+    // spaces-plus: only when the active space changes, never on a re-render, so a scrolled list stays
+    // put. A card holds many spaces: one picked inside the card already revealed is in view, and
+    // revealing the card again would pull a scrolled card back to its top.
     const active = sp.find(p => p.active)?.id;
-    if (active !== this.revealed || this.activeAt !== this.revealedAt) {
+    if (active !== this.revealed) {
+      const sameCard = this.activeIsCard && this.activeAt === this.revealedAt;
       this.revealed = active;
       this.revealedAt = this.activeAt;
-      if (this.activeAt >= 0) this.scroll.scroll_to_item(this.activeAt);
+      if (this.activeAt >= 0 && !sameCard) this.scroll.scroll_to_item(this.activeAt);
     }
     return v_flex().size_full().min_h(0).bg(t.chrome).text_size(13)
       .child(h_flex().h(31).pl(16).pr(10).items_center().justify_between().text_size(11.5).text_color(t.dim)
@@ -1003,8 +1008,7 @@ export default class Spaces extends View {
         .child(div().id("space-new").size(26).flex_none().flex().items_center().justify_center().rounded(6).hover(s => s.bg(t.hover).text_color(t.foreground))
           .on_click(() => run("space.new")).child(svg("mods/workspace-chrome/plus.svg").size(14))))
       .child(v_flex().flex_1().min_h(0).px(8).pb(14).gap(collapsed ? 0 : 8).overflow_y_scrollbar().mode("always").track_scroll(this.scroll)
-        // A block above (another mod's) growing, or the window resizing, shrinks this list and can push the active space out.
-        .on_size_change((_size, cx) => { if (this.activeAt >= 0) { this.scroll.scroll_to_item(this.activeAt); cx.notify(); } })
+        // spaces-plus: no reveal on a size change. It fired while the list was scrolled and pulled it back.
         .on_mouse_up("left", (_e, cx) => { this.pressed = null; this.machinePressed = null; this.machineOver = null; cx.notify(); })
         .children(list));
   }
@@ -1110,7 +1114,8 @@ export default class Spaces extends View {
     }
   }
 
-  forget(rec) {
+  // A woken space no longer sleeps.
+  dropRecord(rec) {
     setShared(SLEEPING, sleepingList(shared(SLEEPING)).filter((r) => r.id !== rec.id));
   }
 
@@ -1151,9 +1156,11 @@ export default class Spaces extends View {
         tabIds.push((await until(() => tabsOf().find((x) => !known.has(x.id)))).id);
       }
       if (!own) run("tab.close", { id: first, confirmed: true });
+      const firstPanes = [];
       for (const [i, tab] of rec.tabs.entries()) {
         const order = leaves(tab.tree);
         const pane = [await until(() => panes().find((p) => p.tab === tabIds[i])?.pane)];
+        firstPanes[i] = pane[0];
         for (const st of splitSteps(tab.tree)) {
           const known = new Set(panes().filter((p) => p.tab === tabIds[i]).map((p) => p.pane));
           const l = order[st.leaf];
@@ -1167,7 +1174,12 @@ export default class Spaces extends View {
         }
         order.forEach((l, k) => { if (l.name && pane[k]) run("pane.rename", { pane: pane[k], name: l.name }); });
       }
-      if (tabIds[0]) run("tab.select", { id: tabIds[0] });
+      // The tab that was showing, its first pane focused, and the space back in its place in the list.
+      const shownAt = Math.max(0, rec.tabs.findIndex((tab) => tab.active));
+      run("tab.select", { id: tabIds[shownAt] });
+      if (firstPanes[shownAt]) run("pane.focus", { pane: firstPanes[shownAt] });
+      const count = spaces().length;
+      if (Number.isInteger(rec.index) && rec.index >= 1) run("space.move", { id: sid, index: Math.min(rec.index, count) });
       // Sizes: the layout document, once the app has written the splits; equal sizes if it never fits.
       for (let n = 0; n < 20; n++) {
         const got = await this.layoutDoc("doc.get", {}, m);
@@ -1178,7 +1190,7 @@ export default class Spaces extends View {
         }
         await cx.sleep(250);
       }
-      this.forget(rec);
+      this.dropRecord(rec);
     } catch (e) {
       notify({ title: `Couldn't wake ${rec.name}`, body: `${String(e?.message ?? e)}. It stays asleep; what came back so far stays open.`, level: "error" });
     } finally {
@@ -1209,20 +1221,23 @@ export default class Spaces extends View {
 
   sleepRow(r, t) {
     const waking = this.waking?.has(r.id);
-    const tip = [`Wake ${r.name}`, ...r.tabs.map((tab, i) => `${tab.named ? tab.name : `Tab ${i + 1}`}: ${leaves(tab.tree).map((l) => `${leafLabel(l)}${l.folder ? ` in ${tilde(l.folder)}` : ""}`).join(", ")}`)].join("\n");
-    return h_flex().id(`asleep-${r.id}`).h(34).flex_none().pl(8).pr(4).gap(7).items_center().rounded(7)
-      .opacity(waking ? 1 : 0.65).text_color(t.muted).hover((s) => s.bg(t.hover).text_color(t.foreground).opacity(1))
+    const tip = [`Click to wake ${r.name}`, ...r.tabs.map((tab, i) => `${tab.named ? tab.name : `Tab ${i + 1}`}: ${leaves(tab.tree).map((l) => `${leafLabel(l)}${l.folder ? ` in ${tilde(l.folder)}` : ""}`).join(", ")}`)].join("\n");
+    const wake = (cx) => { if (!waking) cx.spawn(async (cx) => this.wake(r, cx)); };
+    return h_flex().id(`asleep-${r.id}`).h(34).flex_none().pl(8).pr(4).gap(7).items_center().rounded(7).cursor_pointer()
+      .text_color(t.muted).hover((s) => s.bg(t.hover).text_color(t.foreground))
       .tooltip(tip)
-      .on_click((_e, cx) => { if (!waking) cx.spawn(async (cx) => this.wake(r, cx)); })
+      .on_click((_e, cx) => wake(cx))
       .child(svg(waking ? "mods/workspace-chrome/spinner.svg" : "mods/spaces-plus/moon.svg").size(12).flex_none().text_color(t.dim).when(waking, (el) => el.spin(900)))
-      .child(v_flex().flex_1().min_w(0)
+      .child(v_flex().flex_1().min_w(0).opacity(waking ? 1 : 0.65)
         .child(div().min_w(0).truncate().text_size(12).child(waking ? `Waking ${r.name}…` : r.name))
         .child(div().min_w(0).truncate().text_size(10.5).text_color(t.dim).child(sleepSummary(r))))
-      .child(div().id(`forget-${r.id}`).size(18).flex_none().flex().items_center().justify_center().rounded(4).text_color(t.dim)
-        .hover((s) => s.bg(t.raised).text_color(t.foreground))
-        .tooltip("Forget it: don't wake it. Its agents' sessions stay in their own history.")
-        .on_click((_e, cx) => { cx.stop_propagation(); this.forget(r); cx.notify(); })
-        .child(svg("mods/workspace-chrome/x.svg").size(11)));
+      // spaces-plus: an explicit Wake, the same as clicking the row.
+      .when(!waking, (el) => el.child(h_flex().id(`wake-btn-${r.id}`).flex_none().h(22).px(7).gap(4).items_center().rounded(5)
+        .border_1().border_color(t.border).bg(t.raised).text_size(11).text_color(t.foreground)
+        .hover((s) => s.bg(t.hover).border_color(t.accent))
+        .on_click((_e, cx) => { cx.stop_propagation(); wake(cx); })
+        .child(svg("mods/spaces-plus/sun.svg").size(11).text_color(t.accent))
+        .child("Wake")));
   }
 
   // The palette's Wake: every sleeping space, by machine; a click wakes it in the sidebar's copy.

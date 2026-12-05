@@ -10,7 +10,7 @@ a version (see [AGENTS.md](AGENTS.md#releases)).
 
 ### Added
 
-- **spaces-plus:** sleep a space you aren't using, from the moon on its row or the palette: its programs end and it waits, dimmed under its machine. A click wakes it with its tabs, splits and their sizes, folders and pane names; agents resume their conversation, and a program such as `btop` or `watch nvidia-smi` runs again. Sleep refuses while an agent in it is working or waiting for you.
+- **spaces-plus:** sleep a space you aren't using, from the moon on its row or the palette: its programs end and it waits, dimmed under its machine. Its row's Wake button, or the row, wakes it with its tabs, splits and their sizes, folders and pane names, the tab that was showing and its place in the list; agents resume their conversation, and a program such as `btop` or `watch nvidia-smi` runs again. Sleep refuses while an agent in it is working or waiting for you.
 
 - **md-open:** Ctrl/Cmd-click a markdown path in any terminal, on any machine, to open it in `fresh` in a split beside it.
 - **spaces-plus:** Ctrl/Cmd-click a `localhost:<port>` link printed on another machine to open it: on the machine's address when the port answers there, else through an SSH tunnel in a `tunnel <machine>:<port>` space.
@@ -21,6 +21,7 @@ a version (see [AGENTS.md](AGENTS.md#releases)).
 
 ### Fixed
 
+- **spaces-plus:** a scrolled list stays where you left it; it no longer springs back to the active space when something in it redraws or the list changes size.
 - **spaces-plus:** showing tabs lists the active space's tabs even when it has only one, so the toggle always shows something.
 
 ### Removed
